@@ -37,7 +37,7 @@ class BatchProductObserverHandler extends BaseObserverHandler
     public function execute($integrationEndpoint, $productIds, $additionalFields)
     {
         try {
-            [$headers, $body] = $this->metadataBuilder->execute([], $integrationEndpoint, []);
+            [, $body] = $this->metadataBuilder->execute([], $integrationEndpoint, []);
 
             foreach ($productIds as $productId) {
                 /** @var Product $product */
@@ -55,7 +55,7 @@ class BatchProductObserverHandler extends BaseObserverHandler
                 $body['magento_store_uuids'] = $currentBody['magento_store_uuids'];
                 $body['data'] = $currentBody['data'];
 
-                $this->integration->execute($integrationEndpoint, $body, $headers);
+                $this->integration->execute($integrationEndpoint, $body, $currentHeaders);
             }
         } catch (Exception $exception) {
             // silently handle errors

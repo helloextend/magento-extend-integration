@@ -167,6 +167,90 @@ class BatchProductObserverHandlerTest extends TestCase
         );
     }
 
+    public function testSendsEachProductWithHeadersFromItsOwnMetadataBuild()
+    {
+        $headersPerCall = [
+            ['X-Extend-Access-Token' => 'pre-loop-token', 'Content-Type' => 'application/json'],
+            ['X-Extend-Access-Token' => 'token-product-1', 'Content-Type' => 'application/json'],
+            ['X-Extend-Access-Token' => 'refreshed-token-product-2', 'Content-Type' => 'application/json'],
+        ];
+        $bodiesPerCall = [
+            [
+                'webhook_id' => 'batch-webhook-id',
+                'webhook_created_at' => 1700000000,
+                'topic' => 'products/delete',
+                'data' => [],
+            ],
+            [
+                'webhook_id' => 'product-1-webhook-id',
+                'webhook_created_at' => 1700000001,
+                'topic' => 'products/delete',
+                'magento_store_uuids' => ['store-uuid-1'],
+                'data' => ['product_id' => 1],
+            ],
+            [
+                'webhook_id' => 'product-2-webhook-id',
+                'webhook_created_at' => 1700000002,
+                'topic' => 'products/delete',
+                'magento_store_uuids' => ['store-uuid-2'],
+                'data' => ['product_id' => 2],
+            ],
+        ];
+        $metadataCall = 0;
+        $this->metadataBuilder
+            ->method('execute')
+            ->willReturnCallback(function () use (&$metadataCall, $headersPerCall, $bodiesPerCall) {
+                $result = [$headersPerCall[$metadataCall], $bodiesPerCall[$metadataCall]];
+                $metadataCall++;
+                return $result;
+            });
+
+        $product = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getStoreIds'])
+            ->getMock();
+        $product->method('getStoreIds')->willReturn([1]);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $sentRequests = [];
+        $this->integration
+            ->expects($this->exactly(2))
+            ->method('execute')
+            ->willReturnCallback(function ($endpoint, $body, $headers) use (&$sentRequests) {
+                $sentRequests[] = ['body' => $body, 'headers' => $headers];
+                return '';
+            });
+
+        $this->batchProductObserverHandler->execute(
+            $this->integrationEndpoint,
+            $this->productIdsMock,
+            []
+        );
+
+        $this->assertSame($headersPerCall[1], $sentRequests[0]['headers']);
+        $this->assertSame($headersPerCall[2], $sentRequests[1]['headers']);
+        $this->assertSame(
+            [
+                'webhook_id' => 'batch-webhook-id',
+                'webhook_created_at' => 1700000000,
+                'topic' => 'products/delete',
+                'data' => ['product_id' => 1],
+                'magento_store_uuids' => ['store-uuid-1'],
+            ],
+            $sentRequests[0]['body']
+        );
+        $this->assertSame(
+            [
+                'webhook_id' => 'batch-webhook-id',
+                'webhook_created_at' => 1700000000,
+                'topic' => 'products/delete',
+                'data' => ['product_id' => 2],
+                'magento_store_uuids' => ['store-uuid-2'],
+            ],
+            $sentRequests[1]['body']
+        );
+    }
+
     public function testLogsErrorsToLoggingService()
     {
         $this->metadataBuilder
