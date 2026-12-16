@@ -158,6 +158,23 @@ class EnvironmentAndExtendStoreUuid implements
     }
 
     /**
+     * Determine if storefront plan prices are verified against Extend's offer. On unless set to No.
+     *
+     * @return bool
+     */
+    public function isProductProtectionOfferPriceVerificationEnabled(): bool
+    {
+        // Read directly: getScopedConfigValue() turns a stored '0' into '', which would hide a setting of No.
+        $value = $this->scopeConfig->getValue(
+            Extend::VERIFY_PRODUCT_PROTECTION_OFFER_PRICE,
+            ScopeInterface::SCOPE_STORES,
+            $this->storeManager->getStore()->getCode()
+        );
+
+        return $value === null || (string) $value !== '0';
+    }
+
+    /**
      * Determine if Product Display Page Offer is currently enabled
      *
      * @return bool

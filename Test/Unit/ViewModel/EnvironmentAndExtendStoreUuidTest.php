@@ -194,4 +194,31 @@ class EnvironmentAndExtendStoreUuidTest extends TestCase
 
         $this->assertFalse($this->environmentAndExtendStoreUuid->isCartBalancingEnabled());
     }
+
+    public function testOfferPriceVerificationIsOnWhenTheSettingIsYes()
+    {
+        $this->scopeConfigMock->method('getValue')
+            ->with(Extend::VERIFY_PRODUCT_PROTECTION_OFFER_PRICE)
+            ->willReturn('1');
+
+        $this->assertTrue($this->environmentAndExtendStoreUuid->isProductProtectionOfferPriceVerificationEnabled());
+    }
+
+    public function testOfferPriceVerificationIsOnWhenTheSettingHasNoValue()
+    {
+        $this->scopeConfigMock->method('getValue')
+            ->with(Extend::VERIFY_PRODUCT_PROTECTION_OFFER_PRICE)
+            ->willReturn(null);
+
+        $this->assertTrue($this->environmentAndExtendStoreUuid->isProductProtectionOfferPriceVerificationEnabled());
+    }
+
+    public function testOfferPriceVerificationIsOffWhenTheSettingIsNo()
+    {
+        $this->scopeConfigMock->method('getValue')
+            ->with(Extend::VERIFY_PRODUCT_PROTECTION_OFFER_PRICE)
+            ->willReturn('0');
+
+        $this->assertFalse($this->environmentAndExtendStoreUuid->isProductProtectionOfferPriceVerificationEnabled());
+    }
 }

@@ -644,6 +644,27 @@ class QuotePluginTest extends TestCase
         $this->testSubject->beforeAddItem($this->quoteMock, $reusedWarrantyItem);
     }
 
+    // extend is enabled and the warranty being added has a higher qty than its merchant product
+    // -> the target qty for existing warranties is negative; remove them all without reading past the list
+    public function testBeforeAddItemWarrantyQtyAboveMerchantQtyRemovesExistingWarrantiesWithoutCrashing()
+    {
+        $merchantQuoteItem = $this->createQuoteItemMock(1, 'merchant_product_A');
+        $existingWarrantyItem = $this->createQuoteItemMock(1, Extend::WARRANTY_PRODUCT_SKU, 'merchant_product_A', 599);
+        $warrantyBeingAdded = $this->createQuoteItemMock(3, Extend::WARRANTY_PRODUCT_SKU, 'merchant_product_A', 999);
+        $this->setTestConditions([
+          'extend_enabled' => true,
+          'existing_quote_items' => [
+            $merchantQuoteItem,
+            $existingWarrantyItem
+          ]
+        ]);
+        $actualArgs = [];
+        $this->expectRemoveItemToBeCalledTimes(1, $actualArgs);
+        $this->expectSetTotalsCollectedFlagToBeCalledTimes(1);
+        $this->testSubject->beforeAddItem($this->quoteMock, $warrantyBeingAdded);
+        $this->assertEquals([$existingWarrantyItem->getId()], $actualArgs);
+    }
+
   /* =================================================================================================== */
   /* ========================== helper methods for setting up test conditions ========================== */
   /* =================================================================================================== */

@@ -247,8 +247,8 @@ class QuotePlugin
         $quantityOfWarrantiesAlreadyInTheCart = array_reduce($warrantyQuoteItems, function ($carry, $item) {
             return $carry + $item->getQty();
         }, 0);
-        $quantityOfWarrantiesToRemove = $quantityOfWarrantiesAlreadyInTheCart - $targetQty;
-        while ($quantityOfWarrantiesToRemove > 0) {
+        $quantityOfWarrantiesToRemove = $quantityOfWarrantiesAlreadyInTheCart - max(0, $targetQty);
+        while ($quantityOfWarrantiesToRemove > 0 && count($warrantyQuoteItems) > 0) {
             $cheapestWarrantyQuoteItem = $warrantyQuoteItems[0];
             if ($cheapestWarrantyQuoteItem->getQty() - $quantityOfWarrantiesToRemove <= 0) {
                 $quantityOfWarrantiesToRemove -= $cheapestWarrantyQuoteItem->getQty();

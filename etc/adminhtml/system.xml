@@ -82,6 +82,14 @@
                     <frontend_model>Extend\Integration\Model\Config\Frontend\EnableCartBalancing</frontend_model>
                     <comment>Enable Cart Balancing to ensure correct number of product protection plans vs their respective products.</comment>
                 </field>
+                <field id="verify_offer_price" translate="label comment" type="select" sortOrder="35" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Verify Plan Prices with Extend</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <depends>
+                        <field id="extend_plans/product_protection/enable">1</field>
+                    </depends>
+                    <comment>Check the price of a plan against Extend before it is added to the cart from the storefront. Turn this off only if customers are unable to add plans, and contact Extend support.</comment>
+                </field>
                 <group id="offer_display_settings" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
                     <depends>
                         <field id="extend_plans/product_protection/enable">1</field>

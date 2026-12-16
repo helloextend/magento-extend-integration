@@ -37,6 +37,8 @@ class Integration
 
     const EXTEND_SDK_ENDPOINTS = [
         'shipping_offers_quotes' => '/shipping-offers/quotes',
+        'offers' => '/offers',
+        'lead_offers' => '/leads/%s/offers',
     ];
 
     private Curl $curl;

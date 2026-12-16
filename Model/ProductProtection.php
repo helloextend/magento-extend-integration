@@ -8,6 +8,8 @@ namespace Extend\Integration\Model;
 
 use Extend\Integration\Service\Extend;
 use Extend\Integration\Service\Api\Integration;
+use Extend\Integration\Service\Api\ProductOfferDetails;
+use Extend\Integration\Service\Api\ProductProtectionOffer;
 use Extend\Integration\Api\ProductProtectionInterface;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Checkout\Model\Session;
@@ -92,6 +94,16 @@ class ProductProtection extends \Magento\Framework\Model\AbstractModel implement
     private MaskedQuoteIdToQuoteIdInterface $maskedQuoteIdToQuoteId;
 
     /**
+     * @var ProductProtectionOffer
+     */
+    private ProductProtectionOffer $productProtectionOffer;
+
+    /**
+     * @var ProductOfferDetails
+     */
+    private ProductOfferDetails $productOfferDetails;
+
+    /**
      * @return void
      */
     public function __construct(
@@ -104,7 +116,9 @@ class ProductProtection extends \Magento\Framework\Model\AbstractModel implement
         StoreManagerInterface $storeManager,
         LoggerInterface $logger,
         SerializerInterface $serializer,
-        MaskedQuoteIdToQuoteIdInterface $maskedQuoteIdToQuoteId
+        MaskedQuoteIdToQuoteIdInterface $maskedQuoteIdToQuoteId,
+        ProductProtectionOffer $productProtectionOffer,
+        ProductOfferDetails $productOfferDetails
     ) {
         $this->logger = $logger;
         $this->quoteRepository = $quoteRepository;
@@ -116,6 +130,8 @@ class ProductProtection extends \Magento\Framework\Model\AbstractModel implement
         $this->productRepository = $productRepository;
         $this->serializer = $serializer;
         $this->maskedQuoteIdToQuoteId = $maskedQuoteIdToQuoteId;
+        $this->productProtectionOffer = $productProtectionOffer;
+        $this->productOfferDetails = $productOfferDetails;
     }
 
     /**
@@ -318,9 +334,15 @@ class ProductProtection extends \Magento\Framework\Model\AbstractModel implement
         ?string $orderOfferPlanId = null
     ): void {
         try {
-            if ($price === 0) {
+            if (isset($price) && $price <= 0) {
                 throw new LocalizedException(
-                    new Phrase('Cannot add/update product protection with a price of 0')
+                    new Phrase('Cannot add/update product protection with a price of 0 or less')
+                );
+            }
+
+            if (isset($quantity) && $quantity < 0) {
+                throw new LocalizedException(
+                    new Phrase('Cannot add/update product protection with a negative quantity')
                 );
             }
 
@@ -369,17 +391,9 @@ class ProductProtection extends \Magento\Framework\Model\AbstractModel implement
 
             // Check whether a product protection item already exists in the cart
             if ((!isset($item) || $item === false) && isset($currentQuoteItems)) {
-                foreach ($currentQuoteItems as $quoteItem) {
-                    if (Extend::isProductionProtectionSku($quoteItem->getSku()) &&
-                        $quoteItem->getOptionByCode('plan_id') &&
-                        $quoteItem->getOptionByCode('plan_id')->getValue() == $planId &&
-                        $quoteItem->getOptionByCode('associated_product_sku') &&
-                        $quoteItem->getOptionByCode('associated_product_sku')->getValue() ==
-                            $productId
-                    ) {
-                        $item = $quoteItem;
-                        break;
-                    }
+                $existingItem = $this->findPlanItem($currentQuoteItems, $planId, $productId);
+                if ($existingItem) {
+                    $item = $existingItem;
                 }
             }
 
@@ -452,19 +466,28 @@ class ProductProtection extends \Magento\Framework\Model\AbstractModel implement
             //save the quote once more with the totals collected
             $this->quoteRepository->save($quote->collectTotals());
         } catch (Exception | LocalizedException $exception) {
-            $this->logger->error(
-                'Extend Product Protection Upsert Encountered the Following Exception ' .
-                    $exception->getMessage()
-            );
-            $this->integration->logErrorToLoggingService(
-                $exception->getMessage(),
-                $this->storeManager->getStore()->getId(),
-                'error',
-                $exception
-            );
+            $this->logUpsertException($exception);
             // this is handled by magento error handler
             throw $exception;
         }
+    }
+
+    /**
+     * @param Exception $exception
+     * @return void
+     */
+    private function logUpsertException(Exception $exception): void
+    {
+        $this->logger->error(
+            'Extend Product Protection Upsert Encountered the Following Exception ' .
+                $exception->getMessage()
+        );
+        $this->integration->logErrorToLoggingService(
+            $exception->getMessage(),
+            $this->storeManager->getStore()->getId(),
+            'error',
+            $exception
+        );
     }
 
     /**
@@ -497,6 +520,17 @@ class ProductProtection extends \Magento\Framework\Model\AbstractModel implement
         ?string $listPrice = null,
         ?string $orderOfferPlanId = null
     ): void {
+        try {
+            if (isset($price) && $price > 0) {
+                $listPrice = $this->assertPriceMatchesOffer($price, $cartItemId, $productId, $planId, $leadToken);
+            } elseif (!isset($price)) {
+                $this->assertPricedFieldsUnchanged($cartItemId, $productId, $planId, $leadToken, $listPrice);
+            }
+        } catch (Exception $exception) {
+            $this->logUpsertException($exception);
+            throw $exception;
+        }
+
         $this->upsert(
             $quantity,
             null,
@@ -510,6 +544,211 @@ class ProductProtection extends \Magento\Framework\Model\AbstractModel implement
             $listPrice,
             $orderOfferPlanId
         );
+    }
+
+    /**
+     * The storefront route is anonymous, so the price it sends is checked against Extend's offer for the plan.
+     *
+     * Returns the list price to store with the plan, read from Magento because the stored value is sent to
+     * Extend as the product's list price. A lead offer stores none.
+     *
+     * @param int $price
+     * @param string|null $cartItemId
+     * @param string|null $productId
+     * @param string|null $planId
+     * @param string|null $leadToken
+     * @return string|null
+     * @throws LocalizedException
+     */
+    private function assertPriceMatchesOffer(
+        int $price,
+        ?string $cartItemId,
+        ?string $productId,
+        ?string $planId,
+        ?string $leadToken
+    ): ?string {
+        $quote = $this->checkoutSession->getQuote();
+        $this->assertBaseCurrency($quote);
+        $item = isset($cartItemId) ? $quote->getItemById($cartItemId) : null;
+        $planId = $planId ?? $this->getItemOptionValue($item, self::PLAN_ID_CODE);
+        $productId = $productId ?? $this->getItemOptionValue($item, self::ASSOCIATED_PRODUCT_SKU_CODE);
+        $leadToken = $leadToken ?? $this->getItemOptionValue($item, self::LEAD_TOKEN_CODE);
+
+        if (!$this->productProtectionOffer->isVerificationEnabled()) {
+            return $leadToken || !$productId ? null : $this->productOfferDetails->getListPrice($productId);
+        }
+
+        $priceMatches = $planId
+            ? $this->productProtectionOffer->planPriceMatches(
+                $planId,
+                $price,
+                $productId,
+                $leadToken,
+                $productId ? $this->getCartPricesCents($quote, $productId) : []
+            )
+            : null;
+
+        if ($priceMatches === null) {
+            throw new LocalizedException(new Phrase('Unable to verify the product protection price'));
+        }
+
+        if (!$priceMatches) {
+            throw new LocalizedException(new Phrase('Product protection price does not match the offer'));
+        }
+
+        return $leadToken || !$productId ? null : $this->productOfferDetails->getListPrice($productId);
+    }
+
+    /**
+     * Extend prices plans in the store's base currency, and the price is stored on the cart item as an amount in
+     * the cart's currency, so a plan cannot be added while another currency is selected.
+     *
+     * @param mixed $quote
+     * @return void
+     * @throws LocalizedException
+     */
+    private function assertBaseCurrency($quote): void
+    {
+        $store = $this->storeManager->getStore();
+        $baseCurrency = $store->getBaseCurrencyCode();
+        $selectedCurrencies = array_filter([
+            $quote->getData('quote_currency_code'),
+            $store->getCurrentCurrencyCode(),
+        ]);
+
+        foreach ($selectedCurrencies as $selectedCurrency) {
+            if ($selectedCurrency !== $baseCurrency) {
+                throw new LocalizedException(
+                    new Phrase('Product protection is not available in the selected currency')
+                );
+            }
+        }
+    }
+
+    /**
+     * Prices in cents of the product's own cart item, which is what the minicart offer sends to Extend.
+     *
+     * @param mixed $quote
+     * @param string $productId
+     * @return array
+     */
+    private function getCartPricesCents($quote, string $productId): array
+    {
+        $pricesCents = [];
+        foreach ($quote->getAllVisibleItems() ?: [] as $quoteItem) {
+            if ($quoteItem->getSku() !== $productId) {
+                continue;
+            }
+            foreach ([$quoteItem->getCalculationPrice(), $quoteItem->getData('price_incl_tax')] as $itemPrice) {
+                if (is_numeric($itemPrice) && (float) $itemPrice > 0) {
+                    $pricesCents[] = (int) round(((float) $itemPrice) * 100);
+                }
+            }
+        }
+
+        return array_values(array_unique($pricesCents));
+    }
+
+    /**
+     * An update without a price keeps the item's verified price, so it cannot change what that price was verified for.
+     *
+     * @param string|null $cartItemId
+     * @param string|null $productId
+     * @param string|null $planId
+     * @param string|null $leadToken
+     * @param string|null $listPrice
+     * @return void
+     * @throws LocalizedException
+     */
+    private function assertPricedFieldsUnchanged(
+        ?string $cartItemId,
+        ?string $productId,
+        ?string $planId,
+        ?string $leadToken,
+        ?string $listPrice
+    ): void {
+        $requestedValues = array_filter(
+            [
+                self::PLAN_ID_CODE => $planId,
+                self::ASSOCIATED_PRODUCT_SKU_CODE => $productId,
+                self::LEAD_TOKEN_CODE => $leadToken,
+                self::LIST_PRICE_CODE => $listPrice,
+            ],
+            function ($value) {
+                return $value !== null;
+            }
+        );
+
+        if (!$requestedValues) {
+            return;
+        }
+
+        $quote = $this->checkoutSession->getQuote();
+        $item = isset($cartItemId)
+            ? $quote->getItemById($cartItemId)
+            : $this->findPlanItem($quote->getItems() ?: [], $planId, $productId);
+
+        // With no cart item id and no matching plan in the cart this is a new plan, which upsert rejects
+        // because it has no price.
+        if (!isset($cartItemId) && !$item) {
+            return;
+        }
+
+        foreach ($requestedValues as $code => $requestedValue) {
+            $storedValue = $this->getItemOptionValue($item, $code);
+            $unchanged = $code === self::LIST_PRICE_CODE && is_numeric($requestedValue) && is_numeric($storedValue)
+                ? (float) $requestedValue === (float) $storedValue
+                : $requestedValue === $storedValue;
+
+            if (!$unchanged) {
+                throw new LocalizedException(
+                    new Phrase('Cannot change the product protection plan without a price')
+                );
+            }
+        }
+    }
+
+    /**
+     * The plan item an upsert without a cart item id merges into: the same plan for the same product.
+     *
+     * @param iterable $quoteItems
+     * @param string|null $planId
+     * @param string|null $productId
+     * @return mixed
+     */
+    private function findPlanItem($quoteItems, ?string $planId, ?string $productId)
+    {
+        foreach ($quoteItems as $quoteItem) {
+            if (Extend::isProductionProtectionSku($quoteItem->getSku()) &&
+                $quoteItem->getOptionByCode('plan_id') &&
+                $quoteItem->getOptionByCode('plan_id')->getValue() == $planId &&
+                $quoteItem->getOptionByCode('associated_product_sku') &&
+                $quoteItem->getOptionByCode('associated_product_sku')->getValue() == $productId
+            ) {
+                return $quoteItem;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param mixed $item
+     * @param string $code
+     * @return string|null
+     */
+    private function getItemOptionValue($item, string $code): ?string
+    {
+        if (!$item) {
+            return null;
+        }
+
+        $option = $item->getOptionByCode($code);
+        if (!$option || $option->getValue() === null || $option->getValue() === '') {
+            return null;
+        }
+
+        return (string) $option->getValue();
     }
 
     /**

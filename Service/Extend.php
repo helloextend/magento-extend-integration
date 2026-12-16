@@ -44,6 +44,8 @@ class Extend
 
     public const ENABLE_CART_BALANCING = 'extend_plans/product_protection/enable_cart_balancing';
 
+    public const VERIFY_PRODUCT_PROTECTION_OFFER_PRICE = 'extend_plans/product_protection/verify_offer_price';
+
     public const ENABLE_PRODUCT_PROTECTION_CART_OFFER =
       'extend_plans/product_protection/offer_display_settings/enable_cart_offer';
     public const ENABLE_PRODUCT_PROTECTION_MINICART_OFFER =
